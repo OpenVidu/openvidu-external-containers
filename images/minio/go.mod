@@ -3,7 +3,7 @@ module github.com/openvidu/minio
 go 1.26.9
 
 require (
-	github.com/minio/madmin-go/v4 v4.11.0
+	github.com/minio/madmin-go/v4 v4.11.1
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 )
