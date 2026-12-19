@@ -1,0 +1,154 @@
+// Dependencies of OpenVidu/openvidu-external-containers: which ones are updated, and how.
+//
+// The central dependency automation of OpenVidu runs Renovate with this file. The Renovate and
+// Dependabot apps of GitHub do not read it, and the automation does not read renovate.json,
+// which configures the Renovate workflow of this repository until the automation replaces it.
+// Every dependency has one of these types, in `dependencyDashboardCategory`:
+//
+//   1 production    ends inside an image that this repository publishes (openvidu/minio,
+//                   openvidu/minio-client, openvidu/mongodb, openvidu/grafana-loki and
+//                   openvidu/grafana-mimir): the software of versions.env, the Go modules that
+//                   the mc binary links, and the images they are built from and on
+//   2 manual        new versions are only reported: a person starts the update. A new minor of
+//                   MongoDB (its rule)
+//   3 development   everything else. New versions are merged on their own when the tests pass
+//
+// The automation reads the `# renovate:` comments of versions.env by itself, but only the
+// version line after each comment. The custom manager below reads it together with the
+// *_DIGEST or *_COMMIT line that follows it, so that a new version brings its digest or commit
+// with it, and the rules leave out what the automation reads on its own there.
+//
+// Major versions are only reported, whatever the type. A dependency that matches no rule has
+// no type, and the automation reports it.
+//
+// The last rule that matches a dependency wins.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+
+  postUpdateOptions: ["gomodTidy"],
+
+  customManagers: [
+    {
+      customType: "regex",
+      description: "The versions of versions.env, with the *_DIGEST or *_COMMIT line that some of them have",
+      managerFilePatterns: ["/^versions\\.env$/"],
+      matchStrings: [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+) versioning=(?<versioning>\\S+)\\n[A-Z0-9_]+=(?<currentValue>\\S+)(?:\\n[A-Z0-9_]+_(?:DIGEST|COMMIT)=(?<currentDigest>\\S+))?",
+      ],
+      versioningTemplate: "{{{versioning}}}",
+      depTypeTemplate: "versions.env",
+    },
+  ],
+
+  packageRules: [
+    // --- Type 1 ---------------------------------------------------------------------------
+    {
+      // The next rule brings back the ones of the custom manager above (depType versions.env).
+      description: "versions.env as the automation reads it on its own, without the digest or commit lines",
+      matchFileNames: ["versions.env"],
+      enabled: false,
+    },
+    {
+      description: "MinIO, MongoDB, mongosh, Loki, Mimir and the tools built into openvidu/mongodb",
+      matchFileNames: ["versions.env"],
+      matchDepTypes: ["versions.env"],
+      enabled: true,
+      dependencyDashboardCategory: "1 production",
+    },
+    {
+      // golang builds every binary of the images; busybox, wolfi-base and ubuntu are their
+      // bases, and the Loki and Mimir images take the shell and grep of busybox. The FROM lines
+      // of Loki and Mimir take their versions from versions.env.
+      description: "The images that the published images are built from and on",
+      matchManagers: ["dockerfile"],
+      dependencyDashboardCategory: "1 production",
+    },
+    {
+      description: "Ubuntu, the base of openvidu/mongodb: LTS releases only",
+      matchManagers: ["dockerfile"],
+      matchDepNames: ["ubuntu"],
+      versioning: "ubuntu",
+    },
+    {
+      description: "The modules that the mc binary links, in openvidu/minio-client and openvidu/minio",
+      matchManagers: ["gomod"],
+      matchFileNames: ["images/mc/go.mod"],
+      matchDepNames: ["github.com/minio/madmin-go/v4", "github.com/minio/minio-go/v7"],
+      dependencyDashboardCategory: "1 production",
+    },
+
+    // --- Type 2 ---------------------------------------------------------------------------
+    {
+      description: "A patch of the current MongoDB series is offered apart from a new minor",
+      matchFileNames: ["versions.env"],
+      matchDepNames: ["mongo"],
+      separateMinorPatch: true,
+    },
+    {
+      // A new series also changes MONGODB_MAJOR_MINOR in versions.env (the openvidu/mongodb:<x.y>
+      // tag and the apt repository of install.sh), and the deployments that run it have to be
+      // able to move to it.
+      description: "A new minor of MongoDB",
+      matchFileNames: ["versions.env"],
+      matchDepNames: ["mongo"],
+      matchUpdateTypes: ["minor"],
+      dependencyDashboardApproval: true,
+      dependencyDashboardCategory: "2 manual",
+    },
+
+    // --- Type 3 ---------------------------------------------------------------------------
+    {
+      // testcontainers-go and the Docker API types that the tests use with it.
+      description: "The other modules of images/mc, which only its integration tests import",
+      matchManagers: ["gomod"],
+      matchFileNames: ["images/mc/go.mod"],
+      matchDepTypes: ["require"],
+      matchDepNames: ["!github.com/minio/madmin-go/v4", "!github.com/minio/minio-go/v7"],
+      dependencyDashboardCategory: "3 development",
+    },
+    {
+      // The image builds MinIO from the fork's own go.mod: this module only holds the tests.
+      description: "The modules of the integration tests of images/minio",
+      matchManagers: ["gomod"],
+      matchFileNames: ["images/minio/go.mod"],
+      matchDepTypes: ["require"],
+      dependencyDashboardCategory: "3 development",
+    },
+    {
+      description: "The actions of the workflows",
+      matchManagers: ["github-actions"],
+      dependencyDashboardCategory: "3 development",
+    },
+
+    // --- Left out -------------------------------------------------------------------------
+    {
+      // The images are built with the Go of their Dockerfiles (type 1).
+      description: "The `go` lines of the go.mod files: the oldest Go each module supports, raised by hand",
+      matchManagers: ["gomod"],
+      matchDepTypes: ["golang"],
+      enabled: false,
+    },
+    {
+      description: "The Compose examples of the image READMEs, which run the latest images of this repository",
+      matchManagers: ["docker-compose"],
+      matchFileNames: ["images/**"],
+      enabled: false,
+    },
+    {
+      description: "The Renovate workflow of this repository, which the central automation replaces",
+      matchFileNames: [".github/workflows/renovate.yml"],
+      enabled: false,
+    },
+    {
+      description: "Labels of the GitHub runners, changed by hand",
+      matchDepTypes: ["github-runner"],
+      enabled: false,
+    },
+  ],
+
+  // Moved by hand:
+  // - MONGODB_MAJOR_MINOR of versions.env, with a new minor of MongoDB (type 2 above).
+  // - MINIO_THRIFT_REPLACE of images/minio/Dockerfile, a security fix on top of the MinIO
+  //   fork: it is emptied once a MinIO release replaces github.com/apache/thrift with v0.24.0
+  //   or later.
+}
